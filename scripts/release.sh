@@ -1,13 +1,14 @@
 #!/bin/bash
 # Pipeline for one release: (optionally) switches the WineHQ tag, checks the
 # patch series, builds FEX and Wine, assembles the package, signs, tests,
-# notarizes and updates version/sha256 of the local cask. Stops at the first
-# step that fails, before any artifact reaches dist/.
+# notarizes and updates version/sha256 of the cask in the local clone of the tap.
+# Stops at the first step that fails, before any artifact reaches dist/.
+# Publishing is a separate step: scripts/publish.sh.
 #
 # Usage: scripts/release.sh [wine-<version>]   (no argument: the WINE_TAG in versions.env)
 . "$(dirname "$0")/lib.sh"
 
-CASK="${WINE_CASK:-$(brew --repository)/Library/Taps/iagod/homebrew-local/Casks/wine-arm64@devel.rb}"
+CASK="${WINE_CASK:-$(brew --repository)/Library/Taps/iagodpassos/homebrew-tap/Casks/wine-arm64@devel.rb}"
 
 if [ $# -ge 1 ] && [ "$1" != "$WINE_TAG" ]; then
     new_tag="$1"
@@ -61,8 +62,9 @@ if [ -f "$CASK" ]; then
     step "Updating $(basename "$CASK"): $VERSION"
     sed -i '' -e "s|^  version \".*\"|  version \"$VERSION\"|" -e "s|^  sha256 .*|  sha256 \"$SHA\"|" "$CASK"
     grep -E '^  (version|sha256) ' "$CASK" | sed 's/^/    /'
-    echo "    Committing to the tap is up to you (the change is only in the file)."
 else
     echo "    Cask not found at $CASK: version \"$VERSION\", sha256 \"$SHA\""
 fi
 step "Release $VERSION ready"
+echo "    Next: commit and push this repository, run scripts/publish.sh, then commit"
+echo "    and push the cask in the tap (only the file has changed so far)."
