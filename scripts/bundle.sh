@@ -117,6 +117,7 @@ mkdir -p "$LIC"
 cp "$WINE_SRC/COPYING.LIB" "$LIC/wine-COPYING.LIB"
 cp "$WINE_SRC/LICENSE" "$LIC/wine-LICENSE"
 cp "$FEX_DIST/licenses/fex.txt" "$LIC/fex-LICENSE"
+cp "$BUILD/deps/libinotify-LICENSE" "$LIC/libinotify-LICENSE"
 # One folder per bundled library, with the licenses its keg ships.
 for keg in $kegs; do
     pkg="$(basename "$(dirname "$keg")")"
@@ -130,15 +131,15 @@ for keg in $kegs; do
     [ "$found" -eq 1 ] || echo "    warning: $pkg has no license file in its keg ($keg)"
 done
 
-step "Checking for leaks to Homebrew"
+step "Checking for leaks to Homebrew and to the build tree"
 leaked=0
 while read -r f; do
-    if otool -L "$f" 2>/dev/null | awk 'NR>1 {print $1}' | grep -qE "^($BREW|/usr/local)/"; then
-        echo "    $f:"; otool -L "$f" | awk 'NR>1 {print "      " $1}' | grep -E "($BREW|/usr/local)/"
+    if otool -L "$f" 2>/dev/null | awk 'NR>1 {print $1}' | grep -qE "^($BREW|/usr/local|$ROOT)/"; then
+        echo "    $f:"; otool -L "$f" | awk 'NR>1 {print "      " $1}' | grep -E "($BREW|/usr/local|$ROOT)/"
         leaked=1
     fi
 done < <(find "$OUT" -type f -exec sh -c 'for f; do if file -b "$f" | grep -q "^Mach-O"; then echo "$f"; fi; done' _ {} +)
-[ "$leaked" -eq 0 ] || die "some Mach-O files point to Homebrew"
+[ "$leaked" -eq 0 ] || die "some Mach-O files point to Homebrew or to the build tree"
 
 du -sh "$OUT" | awk '{print "==> Package ready: " $1}'
 echo "$OUT"

@@ -58,12 +58,39 @@ C
 i686-w64-mingw32-gcc -O2 -o "$T/hello32.exe" "$T/hello.c"
 x86_64-w64-mingw32-gcc -O2 -o "$T/hello64.exe" "$T/hello.c"
 
+# Directory change notifications (ReadDirectoryChangesW, FindFirstChangeNotification,
+# the Rust notify crate) only work when wineserver has inotify; on macOS that is
+# libinotify-kqueue. Without it the wait below times out.
+cat > "$T/notify.c" <<'C'
+#include <windows.h>
+#include <stdio.h>
+int main(void) {
+    char dir[MAX_PATH], file[MAX_PATH];
+    GetTempPathA(MAX_PATH, dir);
+    lstrcatA(dir, "notify-test");
+    CreateDirectoryA(dir, NULL);
+    HANDLE h = FindFirstChangeNotificationA(dir, FALSE, FILE_NOTIFY_CHANGE_FILE_NAME);
+    if (h == INVALID_HANDLE_VALUE) { printf("FindFirstChangeNotification failed: %lu\n", GetLastError()); return 1; }
+    wsprintfA(file, "%s\\new.txt", dir);
+    CloseHandle(CreateFileA(file, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL));
+    DWORD r = WaitForSingleObject(h, 5000);
+    FindCloseChangeNotification(h);
+    DeleteFileA(file);
+    RemoveDirectoryA(dir);
+    if (r == WAIT_OBJECT_0) { printf("change notified\n"); return 0; }
+    printf("no change notification (wait returned %lu)\n", r);
+    return 1;
+}
+C
+x86_64-w64-mingw32-gcc -O2 -o "$T/notify64.exe" "$T/notify.c"
+
 step "Testing $OUT"
 check "wine --version" "wine-" "$WINE" --version
 check "wineboot -u (creates the prefix)" "" "$WINE" wineboot -u
 check "cmd /c ver" "Windows" "$WINE" cmd /c ver
 check "PE32 i386 through FEX (WoW64)" "hello from 32 bits" "$WINE" "$T/hello32.exe"
 check "PE32+ x86_64 through FEX (ARM64EC)" "hello from 64 bits" "$WINE" "$T/hello64.exe"
+check "directory change notification (inotify)" "change notified" "$WINE" "$T/notify64.exe"
 
 step "$passed passed, $failed failed"
 [ "$failed" -eq 0 ]

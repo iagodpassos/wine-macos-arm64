@@ -40,5 +40,7 @@ of `athei/wine` serves as a guide.
 ## Licenses
 
 Wine: LGPL 2.1+. FEX: MIT. Patches and script excerpts that come from Mach9: zlib, with a notice in
-the files. The package bundles FreeType (FTL/GPL) and GnuTLS with its dependencies (LGPL), with the
-licenses in `share/licenses/`.
+the files. The package bundles FreeType (FTL/GPL) and GnuTLS with its dependencies (LGPL), and
+wineserver statically links [libinotify-kqueue](https://github.com/libinotify-kqueue/libinotify-kqueue)
+(MIT), built from its release tarball for directory change notifications. The licenses are in
+`share/licenses/`.

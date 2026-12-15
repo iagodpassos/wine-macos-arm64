@@ -67,9 +67,39 @@ if [ "$CLEAN" -eq 1 ]; then
 fi
 mkdir -p "$WINE_BUILD"
 
+# libinotify-kqueue gives wineserver inotify on macOS, which is what backs
+# directory change notifications (ReadDirectoryChangesW, FindFirstChangeNotification).
+# Without it a program waiting for a file to show up in a folder waits forever.
+# Homebrew does not have it, so it is built here from the release tarball, as a
+# static library: wineserver carries it and the package needs no extra dylib.
+DEPS="$BUILD/deps"
+INOTIFY_TGZ="$CACHE/libinotify-$LIBINOTIFY_VERSION.tar.gz"
+if [ "$(cat "$DEPS/libinotify.version" 2>/dev/null)" != "$LIBINOTIFY_VERSION" ]; then
+    step "libinotify-kqueue $LIBINOTIFY_VERSION"
+    mkdir -p "$CACHE"
+    [ -f "$INOTIFY_TGZ" ] || curl -fsSL -o "$INOTIFY_TGZ" \
+        "https://github.com/libinotify-kqueue/libinotify-kqueue/releases/download/$LIBINOTIFY_VERSION/libinotify-$LIBINOTIFY_VERSION.tar.gz"
+    echo "$LIBINOTIFY_SHA256  $INOTIFY_TGZ" | shasum -a 256 -c --status \
+        || die "$(basename "$INOTIFY_TGZ") does not match LIBINOTIFY_SHA256"
+    rm -rf "$DEPS" "$BUILD/libinotify"
+    mkdir -p "$BUILD/libinotify"
+    tar -xzf "$INOTIFY_TGZ" -C "$BUILD/libinotify" --strip-components 1
+    (
+        cd "$BUILD/libinotify"
+        ./configure --quiet --prefix="$DEPS" --disable-shared --enable-static CC="clang -arch arm64"
+        make -j"$(sysctl -n hw.ncpu)" >/dev/null
+        make install >/dev/null
+    )
+    cp "$BUILD/libinotify/LICENSE" "$DEPS/libinotify-LICENSE"
+    echo "$LIBINOTIFY_VERSION" > "$DEPS/libinotify.version"
+fi
+[ -f "$DEPS/lib/libinotify.a" ] && [ -f "$DEPS/include/sys/inotify.h" ] \
+    || die "libinotify-kqueue is not installed in $DEPS"
+
 # Every optional dependency is off, except the ones turned back on here, so that
 # an extra package in Homebrew does not change what the build ships. FreeType and
-# GnuTLS are bundled (bundle.sh); CoreAudio, OpenCL and PCSC are Apple frameworks.
+# GnuTLS are bundled (bundle.sh), libinotify is linked statically (above);
+# CoreAudio, OpenCL and PCSC are Apple frameworks.
 # --without-opengl only turns off EGL (X11/Wayland, or the Mesa that Mach9
 # builds): winemac.drv links -framework OpenGL on its own, and the apps' OpenGL
 # goes through its CGL. No GStreamer, Vulkan or SDL: they belong to the
@@ -77,9 +107,10 @@ mkdir -p "$WINE_BUILD"
 OPTIONS=(
     --with-coreaudio --with-freetype --with-gnutls --with-opencl --without-opengl
     --with-pcsclite PCSCLITE_LIBS="-framework PCSC"
+    --with-inotify INOTIFY_CFLAGS="-I$DEPS/include" INOTIFY_LIBS="-L$DEPS/lib -linotify"
     --without-alsa --without-capi --without-cups --without-dbus --without-ffmpeg
     --without-fontconfig --without-gettext --without-gphoto --without-gssapi
-    --without-gstreamer --without-hwloc --without-inotify --without-krb5
+    --without-gstreamer --without-hwloc --without-krb5
     --without-netapi --without-oss --without-pcap --without-pulse --without-sane
     --without-sdl --without-udev --without-usb --without-v4l2 --without-va
     --without-vulkan --without-wayland --without-x --without-xcomposite
@@ -129,6 +160,9 @@ check_sonames() {
     done
 }
 check_sonames
+# configure only warns when it does not find inotify; here it is an error.
+grep -q '^#define HAVE_SYS_INOTIFY_H 1' "$CONFIG_H" && grep -q '^INOTIFY_LIBS = .*-linotify' Makefile \
+    || die "configure did not pick up libinotify (see $WINE_BUILD/config.log)"
 grep -E '^#define SONAME_LIB' "$CONFIG_H" | sed 's/^/    /' || true
 
 step "make"
