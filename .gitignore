@@ -1,0 +1,7 @@
+# sources, builds and artifacts stay out of git
+/src/
+/build/
+/dist/
+# provisioning profile and any other signing material
+/signing/
+.DS_Store
