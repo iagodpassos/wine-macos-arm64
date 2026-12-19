@@ -266,6 +266,38 @@ built, tested and notarized here before the cask moves to it, and
 `brew upgrade` picks it up.
 </details>
 
+## Support
+
+If this build saves you time, you can
+[buy me a coffee](https://buymeacoffee.com/iagodpassos), or give the
+repository a star. Most of the work in it comes from
+[Wine](https://www.winehq.org), [Mach9](https://github.com/athei/mach9) and
+[FEX](https://github.com/FEX-Emu/FEX): consider supporting them too.
+
+<details>
+<summary><b>Donate in crypto</b></summary>
+
+**Bitcoin (BTC)**
+```
+bc1q6zqluhqta4lud8vmzepdfxyp87ags3yf6htfau
+```
+
+**Solana (SOL)**
+```
+FR2ncB2yHZQ1pB6KmwjWu7hsuM2hNY2xqCQC8GQjUAuP
+```
+
+**Ethereum (ETH)**
+```
+0xF82f53D4D38471b44A00D1e55e61325A1b268D48
+```
+
+**Monero (XMR)**
+```
+47JW4qR9z8RCSLBLqYiRN6hDg4QwZs1ad9XdzsziVWXD4fKyeUhCw6xdSQZ9Tp41dPbcfGGoCNuH2FaUyPGVsVJNQVBHDAb
+```
+</details>
+
 ## License
 
 This repository, its scripts and its patches are under the

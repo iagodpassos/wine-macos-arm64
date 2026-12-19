@@ -42,6 +42,8 @@ brew install --cask iagodpassos/tap/wine-arm64@devel
 **Files**
 - \`$NAME.tar.xz\`: the package (SHA-256 \`$SHA\`)
 - \`$SRC_NAME.tar\`: the source of everything in the package
+
+If this build is useful to you, a ⭐ on the repository helps more people find it.
 EOF
 
 step "Publishing $TAG on $GITHUB_REPO"
