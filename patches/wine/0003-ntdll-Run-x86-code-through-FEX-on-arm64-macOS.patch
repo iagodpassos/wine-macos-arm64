@@ -232,37 +232,11 @@ when FEX code on the same page runs between the protect and the write, and
 its direct ProcessPendingCrossProcessEmulatorWork call deadlocks in FEX.
 
 All of these changes except the last eight originally come from Hadron.
----
- dlls/kernelbase/memory.c       |   2 +
- dlls/ntdll/process.c           |  11 ++
- dlls/ntdll/signal_arm64ec.c    | 194 +++++++++++++++---
- dlls/ntdll/tests/exception.c   |   4 +-
- dlls/ntdll/tests/wow64.c       |   8 +
- dlls/ntdll/unix/process.c      |  26 +++
- dlls/ntdll/unix/signal_arm64.c |  75 ++++++-
- dlls/ntdll/unix/sync.c         |  61 +++++-
- dlls/ntdll/unix/system.c       |  84 ++++++++
- dlls/ntdll/unix/thread.c       |   2 +-
- dlls/ntdll/unix/unix_private.h |   4 +
- dlls/ntdll/unix/virtual.c      | 347 ++++++++++++++++++++++++++++++++-
- dlls/ntdll/unwind.c            |   7 +
- dlls/ntdll/unwind.h            |  15 ++
- dlls/wow64/syscall.c           |   8 +
- dlls/wow64/system.c            |  20 +-
- dlls/wow64/virtual.c           |  20 +-
- dlls/wow64/wow64_private.h     |  14 ++
- include/wine/server_protocol.h |  34 +++-
- include/winternl.h             |   9 +
- server/mapping.c               |  26 +++
- server/process.c               |   4 +
- server/process.h               |   1 +
- server/protocol.def            |  14 ++
- server/request_handlers.h      |  10 +
- server/request_trace.h         |  21 ++
- 26 files changed, 974 insertions(+), 47 deletions(-)
 
+[wine-macos-arm64: rebased onto 12.0-rc3: the test looks xtajit64 up through get_xtajit64_module()]
+---
 diff --git a/dlls/kernelbase/memory.c b/dlls/kernelbase/memory.c
-index 2ce2dcad30e..bcadd036e06 100644
+index 2ce2dca..bcadd03 100644
 --- a/dlls/kernelbase/memory.c
 +++ b/dlls/kernelbase/memory.c
 @@ -93,6 +93,8 @@ static void send_cross_process_notification( CROSS_PROCESS_WORK_LIST *list, UINT
@@ -275,7 +249,7 @@ index 2ce2dcad30e..bcadd036e06 100644
  }
  
 diff --git a/dlls/ntdll/process.c b/dlls/ntdll/process.c
-index 75a506159e5..713db1e6a34 100644
+index 75a5061..713db1e 100644
 --- a/dlls/ntdll/process.c
 +++ b/dlls/ntdll/process.c
 @@ -326,6 +326,16 @@ void WINAPI RtlOpenCrossProcessEmulatorWorkConnection( HANDLE process, HANDLE *s
@@ -304,7 +278,7 @@ index 75a506159e5..713db1e6a34 100644
                               &size, ViewShare, 0, PAGE_READWRITE )) return;
  
 diff --git a/dlls/ntdll/signal_arm64ec.c b/dlls/ntdll/signal_arm64ec.c
-index bde0a4486a7..c6c4cde5096 100644
+index bde0a44..c6c4cde 100644
 --- a/dlls/ntdll/signal_arm64ec.c
 +++ b/dlls/ntdll/signal_arm64ec.c
 @@ -65,6 +65,8 @@ static void     (WINAPI *pResetToConsistentState)(EXCEPTION_RECORD*,CONTEXT*,ARM
@@ -652,10 +626,10 @@ index bde0a4486a7..c6c4cde5096 100644
  asm( ".section .rdata, \"dr\"\n\t"
       ".balign 8\n\t"
 diff --git a/dlls/ntdll/tests/exception.c b/dlls/ntdll/tests/exception.c
-index 1981c8a08c5..5b2285493b0 100644
+index 85da10a..768090a 100644
 --- a/dlls/ntdll/tests/exception.c
 +++ b/dlls/ntdll/tests/exception.c
-@@ -7877,7 +7877,9 @@ static void test_thread_context(void)
+@@ -7920,7 +7920,9 @@ static void test_thread_context(void)
      context.ContextFlags = CONTEXT_CONTROL;
      status = pNtGetContextThread( thread, &context );
      ok( !status, "NtGetContextThread failed %08lx\n", status );
@@ -667,13 +641,13 @@ index 1981c8a08c5..5b2285493b0 100644
  
      status = pNtSetContextThread( thread, &orig_context );
 diff --git a/dlls/ntdll/tests/wow64.c b/dlls/ntdll/tests/wow64.c
-index 9b97fa6b5a8..77ee76d11e4 100644
+index e62511e..1f91b3a 100644
 --- a/dlls/ntdll/tests/wow64.c
 +++ b/dlls/ntdll/tests/wow64.c
-@@ -2271,6 +2271,14 @@ static void test_memory_notifications(void)
+@@ -2342,6 +2342,14 @@ static void test_memory_notifications(void)
  
      if (current_machine == IMAGE_FILE_MACHINE_ARM64) return;
-     if (!(module = GetModuleHandleA( "xtajit64.dll" ))) return;
+     if (!(module = get_xtajit64_module())) return;
 +    /* FEX exports __wine_notify_memory_write for ntdll. A direct call of
 +     * ProcessPendingCrossProcessEmulatorWork deadlocks in FEX, which processes
 +     * that work only in its own syscall callback state. */
@@ -686,7 +660,7 @@ index 9b97fa6b5a8..77ee76d11e4 100644
      if (info->NativeMachineType == native_machine &&
          info->EmulatedMachineType == IMAGE_FILE_MACHINE_AMD64)
 diff --git a/dlls/ntdll/unix/process.c b/dlls/ntdll/unix/process.c
-index 1d109484aa4..2262cdc8407 100644
+index 1d10948..2262cdc 100644
 --- a/dlls/ntdll/unix/process.c
 +++ b/dlls/ntdll/unix/process.c
 @@ -1587,6 +1587,21 @@ NTSTATUS WINAPI NtQueryInformationProcess( HANDLE handle, PROCESSINFOCLASS class
@@ -730,7 +704,7 @@ index 1d109484aa4..2262cdc8407 100644
          FIXME( "ProcessPowerThrottlingState - stub\n" );
          return STATUS_SUCCESS;
 diff --git a/dlls/ntdll/unix/signal_arm64.c b/dlls/ntdll/unix/signal_arm64.c
-index ae8b13f4ad4..421a0e9b009 100644
+index ae8b13f..421a0e9 100644
 --- a/dlls/ntdll/unix/signal_arm64.c
 +++ b/dlls/ntdll/unix/signal_arm64.c
 @@ -492,7 +492,7 @@ NTSTATUS WINAPI NtSetContextThread( HANDLE handle, const CONTEXT *context )
@@ -879,7 +853,7 @@ index ae8b13f4ad4..421a0e9b009 100644
  
  #ifdef linux
 diff --git a/dlls/ntdll/unix/sync.c b/dlls/ntdll/unix/sync.c
-index 269990c93ef..fb53869c041 100644
+index 269990c..fb53869 100644
 --- a/dlls/ntdll/unix/sync.c
 +++ b/dlls/ntdll/unix/sync.c
 @@ -3525,6 +3525,31 @@ NTSTATUS WINAPI NtAlertMultipleThreadByThreadId( HANDLE *tids, ULONG count, void
@@ -990,7 +964,7 @@ index 269990c93ef..fb53869c041 100644
      }
  #elif defined(HAVE_KQUEUE)
 diff --git a/dlls/ntdll/unix/system.c b/dlls/ntdll/unix/system.c
-index a6854ece855..bdafa7a96ab 100644
+index a6854ec..bdafa7a 100644
 --- a/dlls/ntdll/unix/system.c
 +++ b/dlls/ntdll/unix/system.c
 @@ -2121,6 +2121,90 @@ static DWORD get_core_id_regs_arm64( struct smbios_wine_id_reg_value_arm64 *regs
@@ -1085,7 +1059,7 @@ index a6854ece855..bdafa7a96ab 100644
  
  static DWORD get_core_id_regs_arm64( struct smbios_wine_id_reg_value_arm64 *regs,
 diff --git a/dlls/ntdll/unix/thread.c b/dlls/ntdll/unix/thread.c
-index 23e2263ea47..d8097d9c0bf 100644
+index 7a53e9b..0e6c589 100644
 --- a/dlls/ntdll/unix/thread.c
 +++ b/dlls/ntdll/unix/thread.c
 @@ -591,7 +591,7 @@ static NTSTATUS context_to_server( struct context_data *to, USHORT to_machine, c
@@ -1098,7 +1072,7 @@ index 23e2263ea47..d8097d9c0bf 100644
          if (flags & CONTEXT_ARM64_INTEGER)
          {
 diff --git a/dlls/ntdll/unix/unix_private.h b/dlls/ntdll/unix/unix_private.h
-index 81b54718fff..319dc6a1a2b 100644
+index 81b5471..319dc6a 100644
 --- a/dlls/ntdll/unix/unix_private.h
 +++ b/dlls/ntdll/unix/unix_private.h
 @@ -119,6 +119,7 @@ struct thread_data
@@ -1120,7 +1094,7 @@ index 81b54718fff..319dc6a1a2b 100644
  /* LDT definitions */
  
 diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
-index e82f4247a0c..c9085bed2f3 100644
+index 2be5ed2..3646805 100644
 --- a/dlls/ntdll/unix/virtual.c
 +++ b/dlls/ntdll/unix/virtual.c
 @@ -70,6 +70,7 @@
@@ -1626,7 +1600,7 @@ index e82f4247a0c..c9085bed2f3 100644
          else if (set_page_vprot_exec_write_protect( base, size ))
              mprotect_range( base, size, 0, 0 );
 diff --git a/dlls/ntdll/unwind.c b/dlls/ntdll/unwind.c
-index 7fd4babc832..94cec3addd7 100644
+index d6a301c..ba2d55d 100644
 --- a/dlls/ntdll/unwind.c
 +++ b/dlls/ntdll/unwind.c
 @@ -479,8 +479,13 @@ static void process_unwind_codes( BYTE *ptr, BYTE *end, ARM64_NT_CONTEXT *contex
@@ -1655,7 +1629,7 @@ index 7fd4babc832..94cec3addd7 100644
              if (ptrs) for (i = 8; i < 16; i++) (&ptrs->D8)[i - 8] = &src_ctx->V[i].Low;
              *final_pc_from_lr = FALSE;
 diff --git a/dlls/ntdll/unwind.h b/dlls/ntdll/unwind.h
-index 1341f4b6fc8..156119b9eb3 100644
+index 1341f4b..156119b 100644
 --- a/dlls/ntdll/unwind.h
 +++ b/dlls/ntdll/unwind.h
 @@ -54,14 +54,26 @@ static inline ULONG ctx_flags_arm_to_x64( ULONG flags )
@@ -1696,10 +1670,10 @@ index 1341f4b6fc8..156119b9eb3 100644
      if (cpsr & 0x10000000) ret |= 0x0800;  /* overflow */
      if (cpsr & 0x20000000) ret |= 0x0001;  /* carry */
 diff --git a/dlls/wow64/syscall.c b/dlls/wow64/syscall.c
-index 4a1b84162e6..ede3a5de730 100644
+index a989f99..257f133 100644
 --- a/dlls/wow64/syscall.c
 +++ b/dlls/wow64/syscall.c
-@@ -103,6 +103,8 @@ static NTSTATUS (WINAPI *pBTCpuSetContext)(HANDLE,HANDLE,void *,void *);
+@@ -104,6 +104,8 @@ static NTSTATUS (WINAPI *pBTCpuSetContext)(HANDLE,HANDLE,void *,void *);
  static void     (WINAPI *pBTCpuThreadInit)(void);
  static void *   (WINAPI *p__wine_get_unix_opcode)(void);
  static void *   (WINAPI *pKiRaiseUserExceptionDispatcher)(void);
@@ -1708,7 +1682,7 @@ index 4a1b84162e6..ede3a5de730 100644
  void     (WINAPI *pBTCpuFlushInstructionCache2)( const void *, SIZE_T ) = NULL;
  void     (WINAPI *pBTCpuFlushInstructionCacheHeavy)( const void *, SIZE_T ) = NULL;
  NTSTATUS (WINAPI *pBTCpuNotifyMapViewOfSection)( void *, void *, void *, SIZE_T, ULONG, ULONG ) = NULL;
-@@ -980,6 +982,8 @@ static NTSTATUS create_cross_process_work_list( WOW64INFO *wow64info )
+@@ -985,6 +987,8 @@ static NTSTATUS create_cross_process_work_list( WOW64INFO *wow64info )
      for (i = 0; list->entries + i + 1 <= end; i++)
          RtlWow64PushCrossProcessWorkOntoFreeList( &list->free_list, &list->entries[i] );
  
@@ -1717,7 +1691,7 @@ index 4a1b84162e6..ede3a5de730 100644
      wow64info->SectionHandle = (ULONG_PTR)section;
      wow64info->CrossProcessWorkList = (ULONG_PTR)list;
      return STATUS_SUCCESS;
-@@ -1039,11 +1043,15 @@ static DWORD WINAPI process_init( RTL_RUN_ONCE *once, void *param, void **contex
+@@ -1044,11 +1048,15 @@ static DWORD WINAPI process_init( RTL_RUN_ONCE *once, void *param, void **contex
      GET_PTR( BTCpuProcessTerm );
      GET_PTR( BTCpuThreadTerm );
      GET_PTR( __wine_get_unix_opcode );
@@ -1734,7 +1708,7 @@ index 4a1b84162e6..ede3a5de730 100644
  
      module = (HMODULE)(ULONG_PTR)pLdrSystemDllInitBlock->ntdll_handle;
 diff --git a/dlls/wow64/system.c b/dlls/wow64/system.c
-index eb57d35f41e..6f59a09331e 100644
+index eb57d35..6f59a09 100644
 --- a/dlls/wow64/system.c
 +++ b/dlls/wow64/system.c
 @@ -303,6 +303,20 @@ NTSTATUS WINAPI wow64_NtQuerySystemEnvironmentValueEx( UINT *args )
@@ -1782,7 +1756,7 @@ index eb57d35f41e..6f59a09331e 100644
              return STATUS_SUCCESS;
          }
 diff --git a/dlls/wow64/virtual.c b/dlls/wow64/virtual.c
-index 605abe1804c..245f0a871b4 100644
+index 605abe1..245f0a8 100644
 --- a/dlls/wow64/virtual.c
 +++ b/dlls/wow64/virtual.c
 @@ -56,6 +56,8 @@ static BOOL WINAPIV send_cross_process_notification( HANDLE process, UINT id, co
@@ -1856,7 +1830,7 @@ index 605abe1804c..245f0a871b4 100644
      return status;
  }
 diff --git a/dlls/wow64/wow64_private.h b/dlls/wow64/wow64_private.h
-index e7c17fc9119..2c47258bf21 100644
+index e7c17fc..2c47258 100644
 --- a/dlls/wow64/wow64_private.h
 +++ b/dlls/wow64/wow64_private.h
 @@ -46,6 +46,8 @@ extern void     (WINAPI *pBTCpuNotifyMemoryAlloc)( void *, SIZE_T, ULONG, ULONG,
@@ -1888,7 +1862,7 @@ index e7c17fc9119..2c47258bf21 100644
  static inline const WCHAR *get_machine_wow64_dir( USHORT machine )
  {
 diff --git a/include/wine/server_protocol.h b/include/wine/server_protocol.h
-index 68a40492a92..c4ac8428e56 100644
+index 68a4049..c4ac842 100644
 --- a/include/wine/server_protocol.h
 +++ b/include/wine/server_protocol.h
 @@ -5485,6 +5485,32 @@ struct grant_process_admin_token_reply
@@ -1960,7 +1934,7 @@ index 68a40492a92..c4ac8428e56 100644
  
  #endif /* __WINE_WINE_SERVER_PROTOCOL_H */
 diff --git a/include/winternl.h b/include/winternl.h
-index 94d044d8335..bb8ab7a5301 100644
+index 94d044d..bb8ab7a 100644
 --- a/include/winternl.h
 +++ b/include/winternl.h
 @@ -2013,6 +2013,7 @@ typedef enum _PROCESSINFOCLASS {
@@ -1987,7 +1961,7 @@ index 94d044d8335..bb8ab7a5301 100644
  {
      UNICODE_STRING SectionFileName;
 diff --git a/server/mapping.c b/server/mapping.c
-index 8d717ba0285..d4032d22e2c 100644
+index 8d717ba..d4032d2 100644
 --- a/server/mapping.c
 +++ b/server/mapping.c
 @@ -1610,6 +1610,32 @@ DECL_HANDLER(create_mapping)
@@ -2024,7 +1998,7 @@ index 8d717ba0285..d4032d22e2c 100644
  DECL_HANDLER(open_mapping)
  {
 diff --git a/server/process.c b/server/process.c
-index a86d588259d..1dc3254ade9 100644
+index 130cb66..e37ef45 100644
 --- a/server/process.c
 +++ b/server/process.c
 @@ -630,6 +630,7 @@ struct process *create_process( int fd, struct process *parent, unsigned int fla
@@ -2035,7 +2009,7 @@ index a86d588259d..1dc3254ade9 100644
      process->peb             = 0;
      process->dir_cache       = NULL;
      process->winstation      = 0;
-@@ -737,6 +738,7 @@ static void process_destroy( struct object *obj )
+@@ -738,6 +739,7 @@ static void process_destroy( struct object *obj )
      if (process->console) release_object( process->console );
      if (process->msg_fd) release_object( process->msg_fd );
      if (process->idle_event) release_object( process->idle_event );
@@ -2043,7 +2017,7 @@ index a86d588259d..1dc3254ade9 100644
      if (process->id) free_ptid( process->id );
      if (process->token) release_object( process->token );
      if (process->sync) release_object( process->sync );
-@@ -933,6 +935,8 @@ static void process_killed( struct process *process )
+@@ -934,6 +936,8 @@ static void process_killed( struct process *process )
      close_process_handles( process );
      if (process->idle_event) release_object( process->idle_event );
      process->idle_event = NULL;
@@ -2053,7 +2027,7 @@ index a86d588259d..1dc3254ade9 100644
  
      destroy_process_classes( process );
 diff --git a/server/process.h b/server/process.h
-index f5f2fab067b..a6c1308e89d 100644
+index df52f15..c2e394a 100644
 --- a/server/process.h
 +++ b/server/process.h
 @@ -77,6 +77,7 @@ struct process
@@ -2065,7 +2039,7 @@ index f5f2fab067b..a6c1308e89d 100644
      obj_handle_t         desktop;         /* handle to desktop to use for new threads */
      struct token        *token;           /* security token associated with this process */
 diff --git a/server/protocol.def b/server/protocol.def
-index 69e348b5b2e..682edd44ab2 100644
+index 69e348b..682edd4 100644
 --- a/server/protocol.def
 +++ b/server/protocol.def
 @@ -3888,6 +3888,20 @@ struct handle_info
@@ -2090,7 +2064,7 @@ index 69e348b5b2e..682edd44ab2 100644
  @REQ(get_token_info)
      obj_handle_t   handle;        /* handle to the object */
 diff --git a/server/request_handlers.h b/server/request_handlers.h
-index 5b83f7da835..827ef80c920 100644
+index 5b83f7d..827ef80 100644
 --- a/server/request_handlers.h
 +++ b/server/request_handlers.h
 @@ -268,6 +268,8 @@ DECL_HANDLER(release_kernel_object);
@@ -2125,7 +2099,7 @@ index 5b83f7da835..827ef80c920 100644
  C_ASSERT( sizeof(struct get_token_info_request) == 16 );
  C_ASSERT( offsetof(struct get_token_info_reply, token_id) == 8 );
 diff --git a/server/request_trace.h b/server/request_trace.h
-index dfe8f3e987b..36dc4c3fe9f 100644
+index dfe8f3e..36dc4c3 100644
 --- a/server/request_trace.h
 +++ b/server/request_trace.h
 @@ -3040,6 +3040,21 @@ static void dump_grant_process_admin_token_request( const struct grant_process_a
